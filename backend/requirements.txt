@@ -1,0 +1,19 @@
+fastapi
+uvicorn[standard]
+python-multipart
+
+# =========================
+# Data Validation & Config
+# =========================
+pydantic
+pydantic-settings
+python-dotenv
+
+ipykernel
+
+httpx
+langchain_core
+langgraph
+langchain_openai
+qdrant-client
+pytest
