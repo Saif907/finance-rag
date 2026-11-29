@@ -11,6 +11,9 @@ python-dotenv
 
 ipykernel
 
+
+beautifulsoup4
+
 httpx
 langchain_core
 langgraph
