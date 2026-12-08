@@ -222,8 +222,15 @@ def classify_heading(
             match_source="item",
         )
 
-    # Keyword-based heading detection for 6-K, Exhibits, and standalone financial headings
-    if form_type in (FormType.FORM_6K, FormType.FORM_8K) or document_role != DocumentRole.PRIMARY:
+    # Keyword-based heading detection for concise 6-K/Exhibit titles (never prose sentences)
+    if (
+        (
+            form_type in (FormType.FORM_6K, FormType.FORM_8K)
+            or document_role != DocumentRole.PRIMARY
+        )
+        and len(cleaned) <= 100
+        and not cleaned.endswith((".", "!", "?"))
+    ):
         for pattern, section in _KEYWORD_RULES:
             if pattern.search(cleaned):
                 return SectionMatch(
