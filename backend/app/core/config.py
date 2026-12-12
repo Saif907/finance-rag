@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from dotenv import load_dotenv
-from pydantic import Field
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Locate .env from backend directory or project root
@@ -33,51 +33,92 @@ class Settings(BaseSettings):
     GEMINI_BASE_URL: str = (
         "https://generativelanguage.googleapis.com/v1beta/openai/"
     )
-
     GEMINI_FREE_API_KEY: str | None = None
-
     GEMINI_PAID_API_KEY: str | None = None
-
     GEMINI_THINKING_MODEL: str | None = "gemini-3.8-flash"
-
     GEMINI_MODEL: str = "gemini-3.1-flash-lite"
 
     OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
-
     OPENROUTER_API_KEY: str | None = None
-
     OPENROUTER_FREE_MODEL: str | None = "openrouter/free"
-
     OPENROUTER_PAID_MODEL: str | None = "deepseek/deepseek-v4.1-flash"
-
     OPENROUTER_THINKING_MODEL: str | None = "deepseek/deepseek-v4-pro-0813"
-
-    OPENROUTER_RERANK_MODEL: str = (
-        "voyageai/rerank-2.5-lite"
-    )
-
-    OPENROUTER_SEARCH_MODEL: str | None = (
-        "perplexity/sonar"
-    )
-
+    OPENROUTER_RERANK_MODEL: str = "voyageai/rerank-2.5-lite"
+    OPENROUTER_SEARCH_MODEL: str | None = "perplexity/sonar"
     OPENROUTER_EMBEDDING_MODEL: str = "openai/text-embedding-3-small"
     EMBEDDING_DIMENSION: int = 1536
+
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    GROQ_API_KEY: str | None = None
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
+
+    OCR_API_KEY: str | None = None
 
     # =========================
     # Qdrant Vector DB Settings
     # =========================
     QDRANT_PATH: str = "output/qdrant_db"
-    QDRANT_COLLECTION: str = "rfp_chunks"
+    QDRANT_COLLECTION: str = "sec_chunks"
+    QDRANT_USE_LOCAL: bool = True
     QDRANT_URL: str | None = None
     QDRANT_API_KEY: str | None = None
 
-    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    # =========================
+    # Neo4j AuraDB Settings
+    # =========================
+    NEO4J_URI: str | None = None
+    NEO4J_USERNAME: str | None = None
+    NEO4J_PASSWORD: str | None = None
+    NEO4J_QUERY_URI: str | None = None
+    NEO4J_DATABASE: str = "neo4j"
 
-    GROQ_API_KEY: str | None = None
+    @field_validator(
+        "GEMINI_FREE_API_KEY",
+        "GEMINI_PAID_API_KEY",
+        "OPENROUTER_API_KEY",
+        "GROQ_API_KEY",
+        "OCR_API_KEY",
+        "QDRANT_URL",
+        "QDRANT_API_KEY",
+        "NEO4J_URI",
+        "NEO4J_USERNAME",
+        "NEO4J_PASSWORD",
+        "NEO4J_QUERY_URI",
+        mode="before",
+    )
+    @classmethod
+    def _empty_str_to_none(cls, value: object) -> object:
+        """Normalize empty/whitespace .env strings to None."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
-    GROQ_MODEL: str = "openai/gpt-oss-120b"
+    @property
+    def neo4j_is_configured(self) -> bool:
+        """Return True when required Neo4j connection fields are present."""
+        return bool(self.NEO4J_URI and self.NEO4J_USERNAME and self.NEO4J_PASSWORD)
 
-    OCR_API_KEY: str | None = None
+    def get_neo4j_credentials(self) -> tuple[str, str, str, str]:
+        """Return validated (uri, username, password, database) or raise clearly."""
+        missing = [
+            name
+            for name, val in (
+                ("NEO4J_URI", self.NEO4J_URI),
+                ("NEO4J_USERNAME", self.NEO4J_USERNAME),
+                ("NEO4J_PASSWORD", self.NEO4J_PASSWORD),
+            )
+            if not val
+        ]
+        if missing:
+            raise ValueError(
+                f"Missing required Neo4j settings: {', '.join(missing)}."
+            )
+        return (
+            str(self.NEO4J_URI),
+            str(self.NEO4J_USERNAME),
+            str(self.NEO4J_PASSWORD),
+            self.NEO4J_DATABASE,
+        )
 
 
 settings = Settings()

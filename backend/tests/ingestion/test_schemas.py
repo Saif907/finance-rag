@@ -17,6 +17,7 @@ from ingestion.schemas import (
     ScaleUnit,
     build_chunk_id,
     build_chunk_key,
+    build_content_hash,
     format_accession_number,
     normalize_cik,
 )
@@ -227,3 +228,15 @@ def test_parsed_filing_from_chunks_aggregates_counts() -> None:
     assert parsed.total_tokens == 36
     assert parsed.narrative_chunk_count == 1
     assert parsed.table_chunk_count == 1
+
+
+def test_build_content_hash_is_deterministic_and_sensitive_to_edits() -> None:
+    h1 = build_content_hash("TSMC supplies advanced wafers to NVIDIA.")
+    h2 = build_content_hash("TSMC supplies advanced wafers to NVIDIA.")
+    h3 = build_content_hash("TSMC supplies advanced packaging to NVIDIA.")
+    assert h1 == h2
+    assert len(h1) == 64
+    assert h1 != h3
+
+    with pytest.raises(ValueError):
+        build_content_hash("")

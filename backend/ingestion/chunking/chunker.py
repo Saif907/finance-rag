@@ -15,6 +15,7 @@ from ingestion.schemas import (
     ParsedTable,
     build_chunk_id,
     build_chunk_key,
+    build_content_hash,
 )
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
@@ -239,6 +240,7 @@ def chunk_document_blocks(
             text=text,
             embedding_text=embedding_text,
             token_count=token_count,
+            content_hash=build_content_hash(text),
             table=table,
         )
 

@@ -138,3 +138,25 @@ def test_ingest_local_directory_end_to_end(tmp_path: Path) -> None:
 
     saved_json = out_dir / "NVDA" / "0001045810-25-000012__primary.json"
     assert saved_json.is_file()
+
+
+def test_chunker_sets_content_hash_same_across_filings_with_distinct_chunk_ids() -> None:
+    shared_text = "Export controls could restrict advanced GPU shipments."
+    blk = DocumentBlock(
+        block_index=0,
+        block_type=ChunkType.NARRATIVE,
+        canonical_section=CanonicalSection.RISK_FACTORS,
+        raw_section_title="Item 1A. Risk Factors",
+        text=shared_text,
+    )
+    meta_2024 = _sample_metadata().model_copy(
+        update={"document_key": "0001045810-24-000029", "period_of_report": date(2024, 1, 28)}
+    )
+    meta_2025 = _sample_metadata()
+
+    c_2024 = chunk_document_blocks([blk], meta_2024)[0]
+    c_2025 = chunk_document_blocks([blk], meta_2025)[0]
+
+    assert c_2024.content_hash is not None and len(c_2024.content_hash) == 64
+    assert c_2024.content_hash == c_2025.content_hash
+    assert c_2024.chunk_id != c_2025.chunk_id

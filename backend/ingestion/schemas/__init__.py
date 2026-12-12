@@ -6,6 +6,7 @@ from ingestion.schemas.documents import (
     ParsedTable,
     build_chunk_id,
     build_chunk_key,
+    build_content_hash,
     format_accession_number,
     normalize_cik,
 )
@@ -30,6 +31,7 @@ __all__ = [
     "ScaleUnit",
     "build_chunk_id",
     "build_chunk_key",
+    "build_content_hash",
     "format_accession_number",
     "normalize_cik",
 ]

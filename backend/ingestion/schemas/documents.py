@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from datetime import date, datetime, timezone
@@ -64,6 +65,13 @@ def build_chunk_id(chunk_key: str) -> str:
     if not cleaned:
         raise ValueError("chunk_key cannot be empty.")
     return str(uuid.uuid5(_CHUNK_UUID_NAMESPACE, cleaned))
+
+
+def build_content_hash(text: str) -> str:
+    """Compute a deterministic SHA-256 hex digest of chunk text for change/dedup detection."""
+    if not text:
+        raise ValueError("text cannot be empty.")
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 class FilingMetadata(BaseModel):
@@ -180,6 +188,7 @@ class DocumentChunk(BaseModel):
     text: str = Field(min_length=1)
     embedding_text: str = Field(min_length=1)
     token_count: int = Field(ge=1)
+    content_hash: str | None = Field(default=None, min_length=64, max_length=64)
     table: ParsedTable | None = None 
 
     @field_validator("chunk_id")
