@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from typing import Any
 
@@ -14,6 +15,8 @@ from storage.qdrant.schemas import (
     RetrievedChunk,
     SearchMode,
 )
+
+logger = logging.getLogger(__name__)
 
 _KEYWORD_PAYLOAD_FIELDS = (
     "ticker",
@@ -175,7 +178,19 @@ class QdrantChunkStore:
                 points=points,
             )
             report.embedded_and_upserted += len(points)
+            logger.info(
+                "Qdrant batch %d-%d: upserted %d points.",
+                start + 1,
+                start + len(batch),
+                len(points),
+            )
 
+        logger.info(
+            "Qdrant sync complete: %d upserted, %d payload-only, %d skipped.",
+            report.embedded_and_upserted,
+            report.payload_only_updated,
+            report.skipped_unchanged,
+        )
         return report
 
     def upsert_filings(

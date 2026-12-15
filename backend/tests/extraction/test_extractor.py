@@ -190,3 +190,32 @@ async def test_extract_chunks_async_invalidates_cache_when_content_hash_changes(
     res2, failed2 = await extract_chunks_async([chunk_v2], backend, config=cfg)
     assert failed2 == [] and backend.calls == 2
     assert res2[0].content_hash == chunk_v2.content_hash
+
+
+class RateLimitOnceBackend:
+    model_name = "fake-rate-limited"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def extract(self, system_prompt: str, user_prompt: str) -> _LLMExtractionPayload:
+        self.calls += 1
+        if self.calls == 1:
+            raise RuntimeError("Error code: 429 rate limit exceeded")
+        return _LLMExtractionPayload()
+
+
+@pytest.mark.asyncio
+async def test_extract_chunks_async_handles_429_cooldown_and_retries() -> None:
+    chunk = _make_chunk(0)
+    cfg = ExtractorConfig(
+        mode=ExtractionMode.LOCKED,
+        max_retries=1,
+        rate_limit_cooldown_seconds=0.01,
+        requests_per_minute=6000.0,
+    )
+    backend = RateLimitOnceBackend()
+    results, failed = await extract_chunks_async([chunk], backend, config=cfg)
+    assert failed == []
+    assert len(results) == 1
+    assert backend.calls == 2

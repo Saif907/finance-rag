@@ -57,6 +57,7 @@ class CoreRelationType(StrEnum):
     REPORTED_METRIC = "REPORTED_METRIC"
     PARTICIPATED_IN_EVENT = "PARTICIPATED_IN_EVENT"
     TARGETS_ENTITY = "TARGETS_ENTITY"
+    REGULATED_BY = "REGULATED_BY"
 
 
 def normalize_relation_label(raw_label: str) -> str:

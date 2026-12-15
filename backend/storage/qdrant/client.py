@@ -20,16 +20,18 @@ def resolve_local_qdrant_path(raw_path: str | Path | None = None) -> Path:
 
 
 def create_qdrant_client(config: QdrantStoreConfig | None = None) -> QdrantClient:
-    """Create a local persistent QdrantClient (or cloud client when use_local=False)."""
+    """Create a Qdrant Cloud client (or local persistent client when use_local=True)."""
     cfg = config or QdrantStoreConfig()
-    if cfg.use_local or not settings.QDRANT_URL:
+    if cfg.use_local:
         db_path = resolve_local_qdrant_path(cfg.local_path)
         db_path.mkdir(parents=True, exist_ok=True)
         return QdrantClient(path=str(db_path))
 
+    url, api_key = settings.get_qdrant_credentials()
     return QdrantClient(
-        url=settings.QDRANT_URL,
-        api_key=settings.QDRANT_API_KEY,
+        url=url,
+        api_key=api_key,
+        timeout=cfg.timeout,
     )
 
 

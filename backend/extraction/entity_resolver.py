@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from collections import defaultdict
@@ -19,6 +20,8 @@ from extraction.schemas import (
     ExtractedEntity,
 )
 from ingestion.schemas import FilingMetadata
+
+logger = logging.getLogger(__name__)
 
 _ENTITY_UUID_NAMESPACE = uuid.UUID("9c8b4a10-2e6c-4e2d-8f1a-7f3b9c1a5511")
 
@@ -377,6 +380,11 @@ async def resolve_entities_and_relations(
         # Tier 2: LLM adjudication on blocked ambiguous pairs
         llm_preferred_by_member: dict[str, str] = {}
         if adjudicator is not None and candidate_pairs:
+            logger.info(
+                "Tier-2 adjudicating %d candidate %s pair(s).",
+                len(candidate_pairs),
+                etype.value,
+            )
             for start in range(0, len(candidate_pairs), cfg.adjudication_batch_size):
                 batch = candidate_pairs[start : start + cfg.adjudication_batch_size]
                 decisions = await adjudicator.adjudicate(batch)
@@ -481,6 +489,12 @@ async def resolve_entities_and_relations(
                 )
             )
 
+    logger.info(
+        "Entity resolution complete: %d entities, %d relations, %d merge decisions.",
+        len(canonical_entities),
+        len(resolved_relations),
+        len(merge_decisions),
+    )
     return ResolvedGraphCorpus(
         entities=canonical_entities,
         relations=resolved_relations,

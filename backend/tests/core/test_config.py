@@ -35,3 +35,20 @@ def test_settings_returns_valid_neo4j_credentials() -> None:
         "secret",
         "neo4j",
     )
+
+
+def test_settings_supports_qdrant_uri_alias_and_cloud_credentials() -> None:
+    cfg = Settings(
+        _env_file=None,
+        QDRANT_URI="https://cluster.cloud.qdrant.io:6333",
+        QDRANT_API_KEY="qdrant-secret",
+    )
+    assert cfg.QDRANT_USE_LOCAL is False
+    assert cfg.get_qdrant_credentials() == (
+        "https://cluster.cloud.qdrant.io:6333",
+        "qdrant-secret",
+    )
+
+    missing_cfg = Settings(_env_file=None, QDRANT_URL="", QDRANT_API_KEY="")
+    with pytest.raises(ValueError, match="QDRANT_URL"):
+        missing_cfg.get_qdrant_credentials()

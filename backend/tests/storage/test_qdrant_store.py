@@ -118,7 +118,7 @@ def _make_store() -> tuple[QdrantChunkStore, FakeDenseEmbedder, FakeSparseEmbedd
     client = QdrantClient(":memory:")
     dense = FakeDenseEmbedder()
     sparse = FakeSparseEmbedder()
-    cfg = QdrantStoreConfig(collection_name="test_sec_chunks", batch_size=2)
+    cfg = QdrantStoreConfig(collection_name="test_sec_chunks", use_local=True, batch_size=2)
     return QdrantChunkStore(client, dense, sparse, config=cfg), dense, sparse
 
 

@@ -34,7 +34,7 @@ class FakeResult:
 
 
 class FakeSession:
-    def __init__(self, driver: FakeDriver, database: str) -> None:
+    def __init__(self, driver: FakeDriver, database: str | None) -> None:
         self.driver = driver
         self.database = database
 
@@ -53,10 +53,10 @@ class FakeSession:
 
 class FakeDriver:
     def __init__(self, read_responder=None) -> None:
-        self.executed: list[tuple[str, str, dict[str, Any]]] = []
+        self.executed: list[tuple[str | None, str, dict[str, Any]]] = []
         self.read_responder = read_responder
 
-    def session(self, database: str = "neo4j") -> FakeSession:
+    def session(self, database: str | None = None) -> FakeSession:
         return FakeSession(self, database)
 
 

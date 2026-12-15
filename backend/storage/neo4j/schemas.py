@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class Neo4jStoreConfig:
     """Configuration for Neo4j AuraDB graph writes and bounded agent queries."""
 
-    database: str = "neo4j"
+    database: str | None = None
     batch_size: int = 200
     max_allowed_hops: int = 5
 

@@ -105,34 +105,16 @@ class OpenAICompatibleBackend:
         model_name: str | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
+        provider: str = "auto",
         temperature: float = 0.0,
         timeout: float = 60.0,
     ) -> None:
-        resolved_key = (
-            api_key
-            or settings.GEMINI_PAID_API_KEY
-            or settings.GEMINI_FREE_API_KEY
-            or settings.OPENROUTER_API_KEY
-            or settings.GROQ_API_KEY
+        resolved_key, resolved_base, resolved_model = self._resolve_provider(
+            provider=provider,
+            model_name=model_name,
+            api_key=api_key,
+            base_url=base_url,
         )
-        if not resolved_key:
-            raise ValueError("No LLM API key configured for extraction backend.")
-
-        if base_url is not None:
-            resolved_base = base_url
-            resolved_model = model_name or settings.GEMINI_MODEL
-        elif api_key is None and (
-            settings.GEMINI_PAID_API_KEY or settings.GEMINI_FREE_API_KEY
-        ):
-            resolved_base = settings.GEMINI_BASE_URL
-            resolved_model = model_name or settings.GEMINI_MODEL
-        elif api_key is None and settings.OPENROUTER_API_KEY:
-            resolved_base = settings.OPENROUTER_BASE_URL
-            resolved_model = model_name or settings.OPENROUTER_PAID_MODEL or "openai/gpt-4o-mini"
-        else:
-            resolved_base = settings.GROQ_BASE_URL
-            resolved_model = model_name or settings.GROQ_MODEL
-
         self.model_name = str(resolved_model)
         llm = ChatOpenAI(
             model=self.model_name,
@@ -140,8 +122,51 @@ class OpenAICompatibleBackend:
             base_url=resolved_base,
             temperature=temperature,
             timeout=timeout,
+            max_retries=0,
         )
         self._structured_llm = llm.with_structured_output(_LLMExtractionPayload)
+
+    @staticmethod
+    def _resolve_provider(
+        provider: str,
+        model_name: str | None,
+        api_key: str | None,
+        base_url: str | None,
+    ) -> tuple[str, str, str]:
+        choice = provider.strip().lower()
+        gemini_key = settings.GEMINI_PAID_API_KEY or settings.GEMINI_FREE_API_KEY
+        provider_table = {
+            "gemini": (
+                gemini_key,
+                settings.GEMINI_BASE_URL,
+                settings.GEMINI_MODEL,
+            ),
+            "openrouter": (
+                settings.OPENROUTER_API_KEY,
+                settings.OPENROUTER_BASE_URL,
+                settings.OPENROUTER_PAID_MODEL or "openai/gpt-4o-mini",
+            ),
+            "groq": (
+                settings.GROQ_API_KEY,
+                settings.GROQ_BASE_URL,
+                settings.GROQ_MODEL,
+            ),
+        }
+        if choice != "auto":
+            if choice not in provider_table:
+                raise ValueError(f"Unsupported extraction provider: '{provider}'.")
+            p_key, p_base, p_model = provider_table[choice]
+            final_key = api_key or p_key
+            if not final_key:
+                raise ValueError(f"No API key configured for provider '{choice}'.")
+            return final_key, base_url or p_base, model_name or p_model
+
+        for name in ("gemini", "openrouter", "groq"):
+            p_key, p_base, p_model = provider_table[name]
+            if api_key or p_key:
+                return api_key or str(p_key), base_url or p_base, model_name or p_model
+
+        raise ValueError("No LLM API key configured for extraction backend.")
 
     async def extract(
         self,
@@ -172,8 +197,41 @@ class ExtractorConfig:
     include_tables: bool = True
     max_table_rows_for_llm: int = 25
     max_concurrency: int = 5
-    max_retries: int = 2
+    max_retries: int = 3
+    requests_per_minute: float | None = None
+    rate_limit_cooldown_seconds: float = 15.0
     cache_dir: Path | None = None
+
+
+class _AsyncRateLimiter:
+    """Shared async request pacer with global 429 cooldown across concurrent workers."""
+
+    def __init__(self, requests_per_minute: float | None = None) -> None:
+        self._min_interval = (
+            60.0 / requests_per_minute
+            if requests_per_minute and requests_per_minute > 0
+            else 0.0
+        )
+        self._lock = asyncio.Lock()
+        self._next_allowed = 0.0
+
+    async def wait_turn(self) -> None:
+        """Space out requests and honor any active rate-limit cooldown."""
+        while True:
+            async with self._lock:
+                now = asyncio.get_running_loop().time()
+                delay = self._next_allowed - now
+                if delay <= 0:
+                    self._next_allowed = now + self._min_interval
+                    return
+            await asyncio.sleep(delay)
+
+    async def trigger_cooldown(self, seconds: float) -> None:
+        """Pause all workers together when a 429 RateLimitError occurs."""
+        async with self._lock:
+            target = asyncio.get_running_loop().time() + max(0.0, seconds)
+            if target > self._next_allowed:
+                self._next_allowed = target
 
 
 def select_high_signal_chunks(
@@ -382,8 +440,10 @@ async def _extract_single_chunk(
     backend: ExtractionBackend,
     config: ExtractorConfig,
     semaphore: asyncio.Semaphore,
+    rate_limiter: _AsyncRateLimiter | None = None,
+    progress: dict[str, int] | None = None,
 ) -> ChunkExtractionResult | None:
-    """Extract one chunk with disk-cache lookup, bounded concurrency, and retries."""
+    """Extract one chunk with disk-cache lookup, bounded concurrency, and 429 backoff."""
     if config.cache_dir is not None:
         cpath = _cache_path(config.cache_dir, config.mode, chunk.chunk_id)
         if cpath.is_file():
@@ -395,6 +455,9 @@ async def _extract_single_chunk(
                 or cached.content_hash is None
                 or cached.content_hash == chunk.content_hash
             ):
+                if progress is not None:
+                    progress["done"] += 1
+                    progress["cached"] += 1
                 return cached
 
     sys_prompt, user_prompt = build_extraction_prompts(chunk, config)
@@ -402,6 +465,8 @@ async def _extract_single_chunk(
     async with semaphore:
         last_err: Exception | None = None
         for attempt in range(config.max_retries + 1):
+            if rate_limiter is not None:
+                await rate_limiter.wait_turn()
             try:
                 payload = await backend.extract(sys_prompt, user_prompt)
                 result = _to_chunk_result(
@@ -414,12 +479,43 @@ async def _extract_single_chunk(
                     cpath = _cache_path(config.cache_dir, config.mode, chunk.chunk_id)
                     cpath.parent.mkdir(parents=True, exist_ok=True)
                     cpath.write_text(result.model_dump_json(indent=2), encoding="utf-8")
+                if progress is not None:
+                    progress["done"] += 1
+                    if progress["done"] % 20 == 0 or progress["done"] == progress["total"]:
+                        logger.info(
+                            "Extraction progress: %d/%d chunks (%d cached, %d failed)",
+                            progress["done"],
+                            progress["total"],
+                            progress["cached"],
+                            progress["failed"],
+                        )
                 return result
             except Exception as exc:  # noqa: BLE001
                 last_err = exc
                 if attempt < config.max_retries:
-                    await asyncio.sleep(1.5 * (attempt + 1))
+                    msg = str(exc).lower()
+                    is_rate_limit = "429" in msg or "rate" in msg or "quota" in msg
+                    delay = (
+                        config.rate_limit_cooldown_seconds * (2**attempt)
+                        if is_rate_limit
+                        else 1.5 * (attempt + 1)
+                    )
+                    if is_rate_limit:
+                        logger.warning(
+                            "Rate limit on chunk %s (attempt %d/%d); cooling down %.1fs.",
+                            chunk.chunk_id,
+                            attempt + 1,
+                            config.max_retries + 1,
+                            delay,
+                        )
+                        if rate_limiter is not None:
+                            await rate_limiter.trigger_cooldown(delay)
+                    else:
+                        await asyncio.sleep(delay)
 
+    if progress is not None:
+        progress["done"] += 1
+        progress["failed"] += 1
     logger.warning("Extraction failed for chunk %s: %s", chunk.chunk_id, last_err)
     return None
 
@@ -432,9 +528,19 @@ async def extract_chunks_async(
     """Run bounded async extraction across chunks, returning (results, failed_chunk_ids)."""
     cfg = config or ExtractorConfig()
     semaphore = asyncio.Semaphore(cfg.max_concurrency)
+    rate_limiter = _AsyncRateLimiter(cfg.requests_per_minute)
+    progress = {"done": 0, "cached": 0, "failed": 0, "total": len(chunks)}
 
+    logger.info(
+        "Starting extraction of %d chunks (mode=%s, model=%s, concurrency=%d, rpm=%s).",
+        len(chunks),
+        cfg.mode.value,
+        backend.model_name,
+        cfg.max_concurrency,
+        cfg.requests_per_minute,
+    )
     tasks = [
-        _extract_single_chunk(chunk, backend, cfg, semaphore)
+        _extract_single_chunk(chunk, backend, cfg, semaphore, rate_limiter, progress)
         for chunk in chunks
     ]
     raw_outputs = await asyncio.gather(*tasks)
@@ -447,5 +553,11 @@ async def extract_chunks_async(
         else:
             results.append(output)
 
+    logger.info(
+        "Extraction finished: %d succeeded (%d from cache), %d failed.",
+        len(results),
+        progress["cached"],
+        len(failed_ids),
+    )
     return results, failed_ids
 

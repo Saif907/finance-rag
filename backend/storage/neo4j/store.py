@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from collections import defaultdict
@@ -19,6 +20,8 @@ from storage.neo4j.schemas import (
     Neo4jStoreConfig,
     Neo4jUpsertReport,
 )
+
+logger = logging.getLogger(__name__)
 
 _ALLOWED_ENTITY_LABELS = frozenset(member.value for member in EntityType)
 _SAFE_REL_TYPE_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,48}$")
@@ -187,6 +190,12 @@ class Neo4jGraphStore:
                 self._run_write(trace_cypher, {"rows": batch})
                 report.decision_traces_upserted += len(batch)
 
+        logger.info(
+            "Neo4j upsert complete: %d entities, %d relations, %d decision traces.",
+            report.entities_upserted,
+            report.relations_upserted,
+            report.decision_traces_upserted,
+        )
         return report
 
     def upsert_communities(
@@ -218,6 +227,7 @@ class Neo4jGraphStore:
         )
         for batch in _chunk_rows(rows, self.config.batch_size):
             self._run_write(cypher, {"rows": batch})
+        logger.info("Neo4j upserted %d community summary node(s).", len(rows))
         return len(rows)
 
     # ==========================================================

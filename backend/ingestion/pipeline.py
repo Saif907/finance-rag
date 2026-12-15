@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from ingestion.chunking import ChunkingConfig, chunk_document_blocks
 from ingestion.parsers import parse_html_blocks
 from ingestion.schemas import FilingMetadata, ParsedFiling
 from ingestion.sources import discover_filing_paths, load_local_filing
+
+logger = logging.getLogger(__name__)
 
 
 def ingest_html(
@@ -61,6 +64,8 @@ def ingest_local_directory(
         for path in discover_filing_paths(data_dir=data_dir, tickers=tickers)
     ]
 
+    logger.info("Discovered %d SEC filing(s) under %s.", len(loaded_filings), data_dir)
+
     # Harmonize tickers across filings sharing the same CIK (e.g. 'TSM' vs folder 'TSMC').
     cik_to_ticker: dict[str, str] = {}
     for loaded in loaded_filings:
@@ -84,6 +89,15 @@ def ingest_local_directory(
             parser_version=parser_version,
         )
         results.append(parsed)
+        logger.info(
+            "Ingested %s %s (%s): %d narrative + %d table chunks (%d tokens).",
+            meta.ticker,
+            meta.form_type.value,
+            meta.document_role.value,
+            parsed.narrative_chunk_count,
+            parsed.table_chunk_count,
+            parsed.total_tokens,
+        )
 
         if output_dir is not None:
             role_slug = meta.document_role.value.lower().replace(".", "_")

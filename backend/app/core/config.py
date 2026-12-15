@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from dotenv import load_dotenv
-from pydantic import field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Locate .env from backend directory or project root
@@ -59,8 +59,11 @@ class Settings(BaseSettings):
     # =========================
     QDRANT_PATH: str = "output/qdrant_db"
     QDRANT_COLLECTION: str = "sec_chunks"
-    QDRANT_USE_LOCAL: bool = True
-    QDRANT_URL: str | None = None
+    QDRANT_USE_LOCAL: bool = False
+    QDRANT_URL: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("QDRANT_URL", "QDRANT_URI"),
+    )
     QDRANT_API_KEY: str | None = None
 
     # =========================
@@ -70,7 +73,7 @@ class Settings(BaseSettings):
     NEO4J_USERNAME: str | None = None
     NEO4J_PASSWORD: str | None = None
     NEO4J_QUERY_URI: str | None = None
-    NEO4J_DATABASE: str = "neo4j"
+    NEO4J_DATABASE: str | None = None
 
     @field_validator(
         "GEMINI_FREE_API_KEY",
@@ -84,6 +87,7 @@ class Settings(BaseSettings):
         "NEO4J_USERNAME",
         "NEO4J_PASSWORD",
         "NEO4J_QUERY_URI",
+        "NEO4J_DATABASE",
         mode="before",
     )
     @classmethod
@@ -98,7 +102,7 @@ class Settings(BaseSettings):
         """Return True when required Neo4j connection fields are present."""
         return bool(self.NEO4J_URI and self.NEO4J_USERNAME and self.NEO4J_PASSWORD)
 
-    def get_neo4j_credentials(self) -> tuple[str, str, str, str]:
+    def get_neo4j_credentials(self) -> tuple[str, str, str, str | None]:
         """Return validated (uri, username, password, database) or raise clearly."""
         missing = [
             name
@@ -119,6 +123,22 @@ class Settings(BaseSettings):
             str(self.NEO4J_PASSWORD),
             self.NEO4J_DATABASE,
         )
+
+    def get_qdrant_credentials(self) -> tuple[str, str]:
+        """Return validated (url, api_key) for Qdrant Cloud or raise clearly."""
+        missing = [
+            name
+            for name, val in (
+                ("QDRANT_URL / QDRANT_URI", self.QDRANT_URL),
+                ("QDRANT_API_KEY", self.QDRANT_API_KEY),
+            )
+            if not val
+        ]
+        if missing:
+            raise ValueError(
+                f"Missing required Qdrant Cloud settings: {', '.join(missing)}."
+            )
+        return str(self.QDRANT_URL), str(self.QDRANT_API_KEY)
 
 
 settings = Settings()

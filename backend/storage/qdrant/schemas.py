@@ -28,6 +28,7 @@ class QdrantStoreConfig:
     dense_vector_name: str = "dense"
     sparse_vector_name: str = "bm25"
     batch_size: int = 64
+    timeout: int = 60
 
 
 class QdrantUpsertReport(BaseModel):
