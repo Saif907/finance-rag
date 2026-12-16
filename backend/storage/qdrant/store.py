@@ -205,10 +205,14 @@ class QdrantChunkStore:
     @staticmethod
     def _build_filter(
         ticker: str | None = None,
+        tickers: Sequence[str] | None = None,
         cik: str | None = None,
         form_type: str | None = None,
+        form_types: Sequence[str] | None = None,
         document_role: str | None = None,
         canonical_section: str | None = None,
+        canonical_sections: Sequence[str] | None = None,
+        item: str | None = None,
         chunk_type: str | None = None,
         neo4j_node_id: str | None = None,
         period_from: str | None = None,
@@ -216,7 +220,7 @@ class QdrantChunkStore:
         filing_from: str | None = None,
         filing_to: str | None = None,
     ) -> models.Filter | None:
-        """Build a Qdrant payload Filter from optional metadata and date bounds."""
+        """Build a Qdrant payload Filter from optional metadata, RBAC lists, and date bounds."""
         conditions: list[models.Condition] = []
         for key, value in (
             ("ticker", ticker),
@@ -224,6 +228,7 @@ class QdrantChunkStore:
             ("form_type", form_type),
             ("document_role", document_role),
             ("canonical_section", canonical_section),
+            ("items", item),
             ("chunk_type", chunk_type),
             ("neo4j_node_ids", neo4j_node_id),
         ):
@@ -232,6 +237,18 @@ class QdrantChunkStore:
                     models.FieldCondition(
                         key=key,
                         match=models.MatchValue(value=value),
+                    )
+                )
+        for key, values in (
+            ("ticker", tickers),
+            ("form_type", form_types),
+            ("canonical_section", canonical_sections),
+        ):
+            if values:
+                conditions.append(
+                    models.FieldCondition(
+                        key=key,
+                        match=models.MatchAny(any=list(values)),
                     )
                 )
         for date_key, start, end in (
@@ -248,11 +265,12 @@ class QdrantChunkStore:
         return models.Filter(must=conditions) if conditions else None
 
     @staticmethod
-    def _to_retrieved_chunk(pt: models.ScoredPoint) -> RetrievedChunk:
+    def _to_retrieved_chunk(pt: models.ScoredPoint | models.Record) -> RetrievedChunk:
         payload = pt.payload or {}
+        score = getattr(pt, "score", 1.0)
         return RetrievedChunk(
             chunk_id=str(pt.id),
-            score=float(pt.score),
+            score=float(score if score is not None else 1.0),
             chunk_key=str(payload.get("chunk_key", "")),
             ticker=str(payload.get("ticker", "")),
             form_type=str(payload.get("form_type", "")),
@@ -269,10 +287,14 @@ class QdrantChunkStore:
         mode: SearchMode | str = SearchMode.HYBRID,
         limit: int = 8,
         ticker: str | None = None,
+        tickers: Sequence[str] | None = None,
         cik: str | None = None,
         form_type: str | None = None,
+        form_types: Sequence[str] | None = None,
         document_role: str | None = None,
         canonical_section: str | None = None,
+        canonical_sections: Sequence[str] | None = None,
+        item: str | None = None,
         chunk_type: str | None = None,
         neo4j_node_id: str | None = None,
         period_from: str | None = None,
@@ -288,10 +310,14 @@ class QdrantChunkStore:
         resolved_mode = SearchMode(mode)
         query_filter = self._build_filter(
             ticker=ticker,
+            tickers=tickers,
             cik=cik,
             form_type=form_type,
+            form_types=form_types,
             document_role=document_role,
             canonical_section=canonical_section,
+            canonical_sections=canonical_sections,
+            item=item,
             chunk_type=chunk_type,
             neo4j_node_id=neo4j_node_id,
             period_from=period_from,
@@ -370,3 +396,16 @@ class QdrantChunkStore:
             period_from=period_from,
             period_to=period_to,
         )
+
+    def get_chunks_by_ids(self, chunk_ids: Sequence[str]) -> list[RetrievedChunk]:
+        """Fetch full Qdrant chunks by their deterministic chunk_ids."""
+        unique_ids = list(dict.fromkeys(cid for cid in chunk_ids if cid))
+        if not unique_ids:
+            return []
+        records = self.client.retrieve(
+            collection_name=self.config.collection_name,
+            ids=unique_ids,
+            with_payload=True,
+            with_vectors=False,
+        )
+        return [self._to_retrieved_chunk(rec) for rec in records]
